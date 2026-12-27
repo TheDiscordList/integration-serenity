@@ -279,9 +279,9 @@ impl AutoposterBuilder {
         self
     }
 
-    /// Stats cadence. Default: 5 minutes.
+    /// Stats cadence. Default: 5 minutes. Minimum: 60 seconds.
     pub fn stats_interval(mut self, interval: Duration) -> Self {
-        self.config.stats_interval = interval;
+        self.config.stats_interval = interval.max(STATS_MIN_GAP);
         self
     }
 

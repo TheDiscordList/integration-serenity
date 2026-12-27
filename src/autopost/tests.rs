@@ -720,6 +720,12 @@ async fn an_empty_command_list_is_only_posted_on_request() {
     assert_eq!(server.posts()[0].body_text(), r#"{"commands":[]}"#);
 }
 
+#[test]
+fn the_stats_interval_has_a_floor() {
+    let builder = Autoposter::builder("t").stats_interval(Duration::ZERO);
+    assert_eq!(builder.config.stats_interval, STATS_MIN_GAP);
+}
+
 #[tokio::test]
 async fn stats_respect_the_minimum_gap_and_skip_unchanged_counts() {
     let server = MockServer::ok().await;
