@@ -21,7 +21,7 @@ use serenity::all::{
 use serenity::async_trait;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, sleep_until, Instant};
+use tokio::time::{sleep, sleep_until, timeout, Instant};
 
 use crate::http::{backoff, random_unit, Api, Outcome};
 use crate::{lock, DEFAULT_BASE_URL};
@@ -32,6 +32,7 @@ const STATS_MIN_GAP: Duration = Duration::from_secs(60);
 /// Republish an unchanged count this often, so a listing never looks abandoned.
 const STATS_FORCE_AFTER: Duration = Duration::from_secs(1800);
 const STATS_REMEASURE: Duration = Duration::from_secs(60);
+const MEASURE_TIMEOUT: Duration = Duration::from_secs(30);
 const STATS_FIRST_DELAY: Duration = Duration::from_secs(5);
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
@@ -221,6 +222,7 @@ struct Config {
     post_empty_commands: bool,
     cluster: Option<(u32, u32)>,
     stats_first_delay: Duration,
+    measure_timeout: Duration,
     commands_delay: Duration,
     commands_retry: Duration,
     retry_base: Duration,
@@ -241,6 +243,7 @@ impl Default for Config {
             post_empty_commands: false,
             cluster: None,
             stats_first_delay: STATS_FIRST_DELAY,
+            measure_timeout: MEASURE_TIMEOUT,
             commands_delay: COMMANDS_DELAY,
             commands_retry: COMMANDS_RETRY,
             retry_base: Duration::from_secs(1),
@@ -330,7 +333,8 @@ impl AutoposterBuilder {
 
     /// Supplies the server count instead of reading the local cache, for
     /// multi-process bots that can sum across processes. `None` means
-    /// "unknown right now"; the publisher measures again a minute later.
+    /// "unknown right now"; the publisher measures again a minute later. A panic
+    /// or no answer within 30 seconds counts as `None`.
     pub fn server_count<F, Fut>(mut self, server_count: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -833,7 +837,15 @@ impl Inner {
             return Err(Skip::NotElected);
         }
         if let Some(server_count) = &self.server_count {
-            return server_count().await.ok_or(Skip::Unmeasurable);
+            // A task of its own, so a panic in it reads as "unknown" instead of ending the stats loop.
+            let server_count = Arc::clone(server_count);
+            let count = tokio::spawn(timeout(self.config.measure_timeout, async move {
+                server_count().await
+            }));
+            return match count.await {
+                Ok(Ok(Some(count))) => Ok(count),
+                _ => Err(Skip::Unmeasurable),
+            };
         }
         if self.cluster(total_shards, local) != Some((0, 1)) {
             if self.config.cluster.is_some() || self.shards_settled() {

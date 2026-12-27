@@ -3,7 +3,6 @@ use std::time::SystemTime;
 
 use serde_json::json;
 use serenity::all::{ApplicationId, HttpBuilder};
-use tokio::time::timeout;
 
 use super::*;
 
@@ -759,6 +758,31 @@ async fn stats_wait_for_every_local_shard_to_be_ready() {
 
     poster.inner.on_stage(1, ConnectionStage::Connected);
 
+    assert!(poster.post_stats().await.ok);
+}
+
+#[tokio::test]
+async fn a_server_count_that_panics_or_hangs_is_unmeasurable() {
+    let server = MockServer::ok().await;
+    let calls = AtomicUsize::new(0);
+    let mut builder = builder(&server, &Events::default()).server_count(move || {
+        let call = calls.fetch_add(1, Ordering::SeqCst);
+        async move {
+            match call {
+                0 => panic!("redis down"),
+                1 => std::future::pending().await,
+                _ => Some(7),
+            }
+        }
+    });
+    builder.config.measure_timeout = Duration::from_millis(20);
+    let poster = builder.build();
+    ready(&poster, &server, 0, 1);
+
+    for _ in 0..2 {
+        let result = timeout(Duration::from_secs(5), poster.post_stats()).await;
+        assert_eq!(result, Ok(PostResult::skip(Skip::Unmeasurable)));
+    }
     assert!(poster.post_stats().await.ok);
 }
 
