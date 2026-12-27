@@ -983,6 +983,21 @@ async fn dropping_the_last_handle_ends_the_background_tasks() {
 }
 
 #[tokio::test]
+async fn a_guild_change_that_comes_due_during_a_manual_post_is_not_left_to_the_interval() {
+    let server = MockServer::ok().await;
+    let poster = builder(&server, &Events::default()).build();
+    ready(&poster, &server, 0, 1);
+
+    let manual = poster.inner.stats_busy.lock().await;
+    let due = poster.inner.publish_stats(false).await;
+    drop(manual);
+
+    assert_eq!(due, PostResult::skip(Skip::InFlight));
+    let next = poster.inner.next_stats_run(&due).unwrap();
+    assert!(next <= Instant::now() + STATS_REMEASURE);
+}
+
+#[tokio::test]
 async fn guild_changes_debounce_into_one_stats_post() {
     let server = MockServer::ok().await;
     let count = Arc::new(AtomicU64::new(1));

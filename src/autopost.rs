@@ -934,7 +934,10 @@ impl Inner {
                 .last_stats_at
                 .map_or(now, |at| at + self.config.stats_min_gap),
             Some(Skip::Plan) => gate.suspended_until.unwrap_or(now).max(now),
-            Some(Skip::Unmeasurable | Skip::NotElected | Skip::NotReady) => now + STATS_REMEASURE,
+            // InFlight: a manual post was sending, with a count from before the change that is due.
+            Some(Skip::InFlight | Skip::Unmeasurable | Skip::NotElected | Skip::NotReady) => {
+                now + STATS_REMEASURE
+            }
             _ => now + self.config.stats_interval,
         })
     }
