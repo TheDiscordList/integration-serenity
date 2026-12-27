@@ -125,7 +125,7 @@ async fn a_panicking_event_callback_is_contained() {
 #[tokio::test]
 async fn a_bearer_prefix_on_the_token_is_not_doubled() {
     let server = MockServer::ok().await;
-    let poster = Autoposter::builder(" Bearer abc ")
+    let poster = Autoposter::builder(" bearer abc ")
         .base_url(format!("{}/", server.url))
         .build();
     ready(&poster, &server, 0, 1);

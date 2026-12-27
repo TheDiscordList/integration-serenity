@@ -357,7 +357,10 @@ impl AutoposterBuilder {
     #[must_use]
     pub fn build(mut self) -> Autoposter {
         let token = self.token.trim();
-        let token = token.strip_prefix("Bearer ").unwrap_or(token).trim();
+        let token = match token.get(..7) {
+            Some(prefix) if prefix.eq_ignore_ascii_case("Bearer ") => token[7..].trim(),
+            _ => token,
+        };
 
         let mut warnings = Vec::new();
         let api = if token.is_empty() {
