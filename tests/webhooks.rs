@@ -246,6 +246,40 @@ fn bump_ready_is_typed() {
     assert_eq!(ready.ready_at, "2026-01-01T00:00:00+00:00");
 }
 
+#[test]
+fn post_and_incident_events_are_typed() {
+    let parsed = |event: &str, data: &str| {
+        let body = format!(
+            r#"{{"id":"d5","event":"{event}","created_at":"2026-12-01T00:00:00+00:00","listing":{{"id":"9","type":"bot","name":"B","url":"https://thediscordlist.com/bots/9"}},"data":{data}}}"#
+        );
+        let header = format!("t={T},v1={}", sign(SECRET, T, &body));
+        check(&body, &header).unwrap().data
+    };
+
+    let EventData::PostPublished(post) = parsed(
+        "post.published",
+        r#"{"title":"v2","excerpt":"Out now","emoji":"🚀","tag":"updates","url":"https://thediscordlist.com/posts/1","published_at":"2026-12-01T00:00:00+00:00","user":null}"#,
+    ) else {
+        panic!("expected a typed post");
+    };
+    assert_eq!((post.tag.as_str(), post.user), ("updates", None));
+
+    let incident = r#"{"incident_id":7,"title":"Cluster 0 is down","message":"No heartbeat","state":"investigating","severity":"down","cluster_id":0,"automatic":true,"started_at":"2026-12-01T00:00:00+00:00","resolved_at":null,"status_url":null}"#;
+    let EventData::BotIncidentOpened(opened) = parsed("bot.incident_opened", incident) else {
+        panic!("expected a typed incident");
+    };
+    assert_eq!((opened.incident_id, opened.cluster_id), (7, Some(0)));
+    assert_eq!((opened.resolved_at, opened.status_url), (None, None));
+    assert!(matches!(
+        parsed("bot.incident_updated", incident),
+        EventData::BotIncidentUpdated(_)
+    ));
+    assert!(matches!(
+        parsed("bot.incident_resolved", incident),
+        EventData::BotIncidentResolved(_)
+    ));
+}
+
 /// The fixture signs bodies that are not full envelopes. This crate's `WebhookEvent` requires
 /// every envelope field, so a good signature on one reads `MalformedBody`: past the HMAC.
 #[test]

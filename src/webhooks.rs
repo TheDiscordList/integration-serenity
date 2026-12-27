@@ -150,6 +150,14 @@ pub enum EventData {
     BotAdded(BotAdded),
     /// `bot.stats_reported`: also fires on owner edits in the web UI and on the heartbeat's stats forward.
     BotStatsReported(BotStatsReported),
+    /// `post.published`: a post went live, right away or at its scheduled time.
+    PostPublished(PostPublished),
+    /// `bot.incident_opened`: bots on a plan with a status page only.
+    BotIncidentOpened(BotIncident),
+    /// `bot.incident_updated`
+    BotIncidentUpdated(BotIncident),
+    /// `bot.incident_resolved`
+    BotIncidentResolved(BotIncident),
     /// `webhook.ping`
     WebhookPing(WebhookPing),
     /// An event this version does not know, or a known one whose shape changed. Answer it with a 2xx.
@@ -232,6 +240,52 @@ pub struct BotStatsReported {
     pub shard_count: Option<u64>,
     /// ISO 8601.
     pub reported_at: String,
+}
+
+/// `data` of `post.published`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PostPublished {
+    /// The post's title.
+    pub title: String,
+    /// The start of the post as plain text.
+    pub excerpt: String,
+    /// The emoji shown with the post.
+    pub emoji: String,
+    /// The post's tag.
+    pub tag: String,
+    /// Public post URL.
+    pub url: String,
+    /// ISO 8601.
+    pub published_at: String,
+    /// Who wrote it.
+    pub user: Option<WebhookUser>,
+}
+
+/// `data` of `bot.incident_opened`, `bot.incident_updated` and `bot.incident_resolved`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BotIncident {
+    /// The same on every event about one incident.
+    pub incident_id: u64,
+    /// The incident's title.
+    pub title: String,
+    /// The update that was just posted.
+    pub message: String,
+    /// `"investigating"`, `"identified"`, `"monitoring"` or `"resolved"`.
+    pub state: String,
+    /// `"down"`, `"degraded"` or `"none"`.
+    pub severity: String,
+    /// The cluster it is about, or `None` for the whole bot.
+    pub cluster_id: Option<u64>,
+    /// Whether monitoring opened it, rather than the bot's team.
+    pub automatic: bool,
+    /// ISO 8601.
+    pub started_at: String,
+    /// ISO 8601, once it is resolved.
+    pub resolved_at: Option<String>,
+    /// The public status page, unless it is off.
+    pub status_url: Option<String>,
 }
 
 /// `data` of `webhook.ping`.
@@ -365,6 +419,10 @@ fn typed(event: &str, data: Value) -> EventData {
         "server.joined" => parse(&data, EventData::ServerJoined),
         "bot.added" => parse(&data, EventData::BotAdded),
         "bot.stats_reported" => parse(&data, EventData::BotStatsReported),
+        "post.published" => parse(&data, EventData::PostPublished),
+        "bot.incident_opened" => parse(&data, EventData::BotIncidentOpened),
+        "bot.incident_updated" => parse(&data, EventData::BotIncidentUpdated),
+        "bot.incident_resolved" => parse(&data, EventData::BotIncidentResolved),
         "webhook.ping" => parse(&data, EventData::WebhookPing),
         _ => None,
     };

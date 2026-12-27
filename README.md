@@ -250,6 +250,10 @@ checked against an empty key, so a missing environment variable fails closed.
 | `server.joined` | `EventData::ServerJoined`, server listings only |
 | `bot.added` | `EventData::BotAdded` |
 | `bot.stats_reported` | `EventData::BotStatsReported` |
+| `post.published` | `EventData::PostPublished` |
+| `bot.incident_opened` | `EventData::BotIncidentOpened`, bots with a status page |
+| `bot.incident_updated` | `EventData::BotIncidentUpdated` |
+| `bot.incident_resolved` | `EventData::BotIncidentResolved` |
 | `webhook.ping` | `EventData::WebhookPing` |
 | anything newer | `EventData::Unknown(serde_json::Value)` |
 
