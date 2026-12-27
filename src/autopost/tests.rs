@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use serde_json::json;
 use serenity::all::{ApplicationId, HttpBuilder};
+use tokio::time::timeout;
 
 use super::*;
 
@@ -364,6 +365,26 @@ async fn plan_403_suspends_heartbeats_without_disabling_them() {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn a_manual_beat_that_gets_past_a_403_wakes_the_heartbeat_loop() {
+    let answers = AtomicUsize::new(0);
+    let server = MockServer::start(move |_| match answers.fetch_add(1, Ordering::SeqCst) {
+        0 => Reply::new(403, "{}"),
+        _ => Reply::new(200, "{}"),
+    })
+    .await;
+    let poster = builder(&server, &Events::default()).build();
+    ready(&poster, &server, 0, 1);
+    poster.inner.heartbeat_tick().await;
+
+    assert!(poster.post_heartbeat().await.ok);
+
+    let woken = poster.inner.heartbeat_wake.notified();
+    assert!(timeout(Duration::from_secs(1), woken).await.is_ok());
+    let next = poster.inner.out_of_band_beat().unwrap();
+    assert!(next <= Instant::now() + Duration::from_secs(35));
 }
 
 #[tokio::test]

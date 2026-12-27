@@ -726,15 +726,19 @@ impl Inner {
                 .take()
                 .is_some();
             if was_disabled {
-                match publisher {
-                    Publisher::Stats => self.stats_wake.notify_one(),
-                    Publisher::Heartbeat => self.heartbeat_wake.notify_one(),
-                    Publisher::Commands => {}
-                }
+                self.wake(publisher);
             }
             return None;
         }
         self.is_disabled(publisher).then_some(Skip::Disabled)
+    }
+
+    fn wake(&self, publisher: Publisher) {
+        match publisher {
+            Publisher::Stats => self.stats_wake.notify_one(),
+            Publisher::Heartbeat => self.heartbeat_wake.notify_one(),
+            Publisher::Commands => {}
+        }
     }
 
     fn disable(&self, publisher: Publisher, status: Option<u16>, reason: &'static str) {
@@ -1143,6 +1147,13 @@ impl Inner {
     fn react(&self, publisher: Publisher, outcome: Outcome) -> (PostResult, Option<Value>) {
         match outcome {
             Outcome::Ok { status, body } => {
+                let suspended_until = self.state().gates[publisher as usize]
+                    .suspended_until
+                    .take();
+                // Only a manual post gets here early: its loop still sleeps out the suspension.
+                if suspended_until.is_some_and(|until| Instant::now() < until) {
+                    self.wake(publisher);
+                }
                 self.emit(Event::Posted { publisher, status });
                 (
                     PostResult {
