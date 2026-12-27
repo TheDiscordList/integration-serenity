@@ -590,6 +590,19 @@ async fn server_errors_are_retried() {
 }
 
 #[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let server = MockServer::start(|_| Reply::new(302, "").header("location", "/landing")).await;
+    let poster = builder(&server, &Events::default()).build();
+    ready(&poster, &server, 0, 1);
+
+    assert_eq!(poster.post_stats().await, PostResult::failed(Some(302)));
+    assert!(server
+        .requests()
+        .iter()
+        .all(|request| request.path != "/landing"));
+}
+
+#[tokio::test]
 async fn persistent_server_errors_stop_after_three_attempts() {
     let server = MockServer::start(|_| Reply::new(500, "")).await;
     let events = Events::default();

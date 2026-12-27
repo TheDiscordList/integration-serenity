@@ -64,6 +64,7 @@ impl Api {
         Ok(Self {
             client: reqwest::Client::builder()
                 .timeout(TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
                 .user_agent(USER_AGENT)
                 .build()?,
             base_url: base_url.trim_end_matches('/').to_owned(),
