@@ -157,8 +157,8 @@ impl Api {
     }
 }
 
-/// Honours `Retry-After` (seconds, default 60) and `X-RateLimit-Reset`
-/// (unix seconds), whichever ends later, plus up to 2 s of jitter.
+/// Honours `Retry-After` (seconds, default 60), plus up to 2 s of jitter. Only without it
+/// `X-RateLimit-Reset`: unix seconds, which a slow host clock would stretch.
 fn retry_window(headers: &HeaderMap) -> Duration {
     let seconds = |name: &str| {
         headers
@@ -168,18 +168,20 @@ fn retry_window(headers: &HeaderMap) -> Duration {
             .filter(|value| *value > 0)
     };
 
-    let mut wait = seconds("retry-after").map_or(DEFAULT_RETRY_AFTER, |secs| {
-        Duration::from_secs(secs.min(MAX_SUSPENSION_SECS))
-    });
-
-    if let Some(reset) = seconds("x-ratelimit-reset") {
+    let until_reset = || {
         let unix_now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let until_reset = reset.saturating_sub(unix_now).min(MAX_SUSPENSION_SECS);
-        wait = wait.max(Duration::from_secs(until_reset));
-    }
+        seconds("x-ratelimit-reset")
+            .filter(|reset| *reset > unix_now)
+            .map(|reset| reset - unix_now)
+    };
+    let wait = seconds("retry-after")
+        .or_else(until_reset)
+        .map_or(DEFAULT_RETRY_AFTER, |secs| {
+            Duration::from_secs(secs.min(MAX_SUSPENSION_SECS))
+        });
 
     wait + RETRY_JITTER.mul_f64(random_unit())
 }

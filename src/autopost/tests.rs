@@ -546,31 +546,28 @@ async fn a_throttled_heartbeat_leaves_stats_and_commands_alone() {
 }
 
 #[tokio::test]
-async fn throttling_honours_the_rate_limit_reset_header() {
+async fn throttling_reads_the_rate_limit_reset_header_only_without_a_retry_after() {
     let reset = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs()
         + 600;
-    let server = MockServer::start(move |_| {
-        Reply::new(429, "{}")
-            .header("retry-after", "1")
-            .header("x-ratelimit-reset", reset.to_string())
-    })
-    .await;
-    let poster = builder(&server, &Events::default()).build();
-    ready(&poster, &server, 0, 1);
+    for (retry_after, seconds) in [("", 598..=602), ("120", 118..=122)] {
+        let server = MockServer::start(move |_| {
+            Reply::new(429, "{}")
+                .header("retry-after", retry_after)
+                .header("x-ratelimit-reset", reset.to_string())
+        })
+        .await;
+        let poster = builder(&server, &Events::default()).build();
+        ready(&poster, &server, 0, 1);
 
-    assert_eq!(poster.post_stats().await, throttled());
+        assert_eq!(poster.post_stats().await, throttled());
 
-    let until = poster
-        .inner
-        .api
-        .as_ref()
-        .unwrap()
-        .suspended_until()
-        .unwrap();
-    assert!(until >= Instant::now() + Duration::from_secs(598));
+        let api = poster.inner.api.as_ref().unwrap();
+        let wait = api.suspended_until().unwrap() - Instant::now();
+        assert!(seconds.contains(&wait.as_secs()), "{retry_after}: {wait:?}");
+    }
 }
 
 #[tokio::test]
