@@ -21,7 +21,7 @@ use serenity::all::{
 use serenity::async_trait;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, sleep_until, Instant};
+use tokio::time::{sleep, sleep_until, timeout, Instant};
 
 use crate::http::{backoff, random_unit, Api, Outcome};
 use crate::{lock, DEFAULT_BASE_URL};
@@ -32,6 +32,7 @@ const STATS_MIN_GAP: Duration = Duration::from_secs(60);
 /// Republish an unchanged count this often, so a listing never looks abandoned.
 const STATS_FORCE_AFTER: Duration = Duration::from_secs(1800);
 const STATS_REMEASURE: Duration = Duration::from_secs(60);
+const MEASURE_TIMEOUT: Duration = Duration::from_secs(30);
 const STATS_FIRST_DELAY: Duration = Duration::from_secs(5);
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
@@ -221,6 +222,7 @@ struct Config {
     post_empty_commands: bool,
     cluster: Option<(u32, u32)>,
     stats_first_delay: Duration,
+    measure_timeout: Duration,
     commands_delay: Duration,
     commands_retry: Duration,
     retry_base: Duration,
@@ -241,6 +243,7 @@ impl Default for Config {
             post_empty_commands: false,
             cluster: None,
             stats_first_delay: STATS_FIRST_DELAY,
+            measure_timeout: MEASURE_TIMEOUT,
             commands_delay: COMMANDS_DELAY,
             commands_retry: COMMANDS_RETRY,
             retry_base: Duration::from_secs(1),
@@ -276,9 +279,9 @@ impl AutoposterBuilder {
         self
     }
 
-    /// Stats cadence. Default: 5 minutes.
+    /// Stats cadence. Default: 5 minutes. Minimum: 60 seconds.
     pub fn stats_interval(mut self, interval: Duration) -> Self {
-        self.config.stats_interval = interval;
+        self.config.stats_interval = interval.max(STATS_MIN_GAP);
         self
     }
 
@@ -330,7 +333,8 @@ impl AutoposterBuilder {
 
     /// Supplies the server count instead of reading the local cache, for
     /// multi-process bots that can sum across processes. `None` means
-    /// "unknown right now"; the publisher measures again a minute later.
+    /// "unknown right now"; the publisher measures again a minute later. A panic
+    /// or no answer within 30 seconds counts as `None`.
     pub fn server_count<F, Fut>(mut self, server_count: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -353,7 +357,10 @@ impl AutoposterBuilder {
     #[must_use]
     pub fn build(mut self) -> Autoposter {
         let token = self.token.trim();
-        let token = token.strip_prefix("Bearer ").unwrap_or(token).trim();
+        let token = match token.get(..7) {
+            Some(prefix) if prefix.eq_ignore_ascii_case("Bearer ") => token[7..].trim(),
+            _ => token,
+        };
 
         let mut warnings = Vec::new();
         let api = if token.is_empty() {
@@ -726,15 +733,19 @@ impl Inner {
                 .take()
                 .is_some();
             if was_disabled {
-                match publisher {
-                    Publisher::Stats => self.stats_wake.notify_one(),
-                    Publisher::Heartbeat => self.heartbeat_wake.notify_one(),
-                    Publisher::Commands => {}
-                }
+                self.wake(publisher);
             }
             return None;
         }
         self.is_disabled(publisher).then_some(Skip::Disabled)
+    }
+
+    fn wake(&self, publisher: Publisher) {
+        match publisher {
+            Publisher::Stats => self.stats_wake.notify_one(),
+            Publisher::Heartbeat => self.heartbeat_wake.notify_one(),
+            Publisher::Commands => {}
+        }
     }
 
     fn disable(&self, publisher: Publisher, status: Option<u16>, reason: &'static str) {
@@ -829,7 +840,15 @@ impl Inner {
             return Err(Skip::NotElected);
         }
         if let Some(server_count) = &self.server_count {
-            return server_count().await.ok_or(Skip::Unmeasurable);
+            // A task of its own, so a panic in it reads as "unknown" instead of ending the stats loop.
+            let server_count = Arc::clone(server_count);
+            let count = tokio::spawn(timeout(self.config.measure_timeout, async move {
+                server_count().await
+            }));
+            return match count.await {
+                Ok(Ok(Some(count))) => Ok(count),
+                _ => Err(Skip::Unmeasurable),
+            };
         }
         if self.cluster(total_shards, local) != Some((0, 1)) {
             if self.config.cluster.is_some() || self.shards_settled() {
@@ -930,7 +949,10 @@ impl Inner {
                 .last_stats_at
                 .map_or(now, |at| at + self.config.stats_min_gap),
             Some(Skip::Plan) => gate.suspended_until.unwrap_or(now).max(now),
-            Some(Skip::Unmeasurable | Skip::NotElected | Skip::NotReady) => now + STATS_REMEASURE,
+            // InFlight: a manual post was sending, with a count from before the change that is due.
+            Some(Skip::InFlight | Skip::Unmeasurable | Skip::NotElected | Skip::NotReady) => {
+                now + STATS_REMEASURE
+            }
             _ => now + self.config.stats_interval,
         })
     }
@@ -1143,6 +1165,13 @@ impl Inner {
     fn react(&self, publisher: Publisher, outcome: Outcome) -> (PostResult, Option<Value>) {
         match outcome {
             Outcome::Ok { status, body } => {
+                let suspended_until = self.state().gates[publisher as usize]
+                    .suspended_until
+                    .take();
+                // Only a manual post gets here early: its loop still sleeps out the suspension.
+                if suspended_until.is_some_and(|until| Instant::now() < until) {
+                    self.wake(publisher);
+                }
                 self.emit(Event::Posted { publisher, status });
                 (
                     PostResult {

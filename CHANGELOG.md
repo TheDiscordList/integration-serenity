@@ -5,6 +5,24 @@ All notable changes to this crate are documented here. It follows
 
 ## Unreleased
 
+- A `post_heartbeat` that gets past a `403` puts the heartbeat back on schedule.
+  It used to stay quiet for up to 30 minutes, which the status page showed as an
+  outage.
+- A `429` waits for `Retry-After` and reads `X-RateLimit-Reset` only without it,
+  so a slow host clock cannot stretch the wait.
+- A `server_count` that panics or has not answered after 30 seconds reads as
+  `None`, and the publisher measures again a minute later. Either used to stop
+  stats until a restart.
+- A guild change that comes due during a manual `post_stats` is posted a minute
+  later instead of at the next interval.
+- `stats_interval` has a minimum of 60 seconds. A shorter one could spin a core.
+- Redirects are refused, so a wrong `base_url` shows up as an error.
+- A `bearer ` prefix pasted with the token is stripped in any case.
+- The `post.published`, `bot.incident_opened`, `bot.incident_updated` and
+  `bot.incident_resolved` webhook events: `EventData::PostPublished`,
+  `EventData::BotIncidentOpened`, `EventData::BotIncidentUpdated` and
+  `EventData::BotIncidentResolved`.
+
 ## 0.2.1
 
 - A shard never reads `disconnected`: serenity's `Disconnected` stage is a runner

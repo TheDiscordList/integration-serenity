@@ -125,7 +125,7 @@ async fn a_panicking_event_callback_is_contained() {
 #[tokio::test]
 async fn a_bearer_prefix_on_the_token_is_not_doubled() {
     let server = MockServer::ok().await;
-    let poster = Autoposter::builder(" Bearer abc ")
+    let poster = Autoposter::builder(" bearer abc ")
         .base_url(format!("{}/", server.url))
         .build();
     ready(&poster, &server, 0, 1);
@@ -367,6 +367,26 @@ async fn plan_403_suspends_heartbeats_without_disabling_them() {
 }
 
 #[tokio::test]
+async fn a_manual_beat_that_gets_past_a_403_wakes_the_heartbeat_loop() {
+    let answers = AtomicUsize::new(0);
+    let server = MockServer::start(move |_| match answers.fetch_add(1, Ordering::SeqCst) {
+        0 => Reply::new(403, "{}"),
+        _ => Reply::new(200, "{}"),
+    })
+    .await;
+    let poster = builder(&server, &Events::default()).build();
+    ready(&poster, &server, 0, 1);
+    poster.inner.heartbeat_tick().await;
+
+    assert!(poster.post_heartbeat().await.ok);
+
+    let woken = poster.inner.heartbeat_wake.notified();
+    assert!(timeout(Duration::from_secs(1), woken).await.is_ok());
+    let next = poster.inner.out_of_band_beat().unwrap();
+    assert!(next <= Instant::now() + Duration::from_secs(35));
+}
+
+#[tokio::test]
 async fn not_found_disables_only_that_publisher() {
     let server = MockServer::start(|request| {
         Reply::new(
@@ -526,31 +546,28 @@ async fn a_throttled_heartbeat_leaves_stats_and_commands_alone() {
 }
 
 #[tokio::test]
-async fn throttling_honours_the_rate_limit_reset_header() {
+async fn throttling_reads_the_rate_limit_reset_header_only_without_a_retry_after() {
     let reset = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs()
         + 600;
-    let server = MockServer::start(move |_| {
-        Reply::new(429, "{}")
-            .header("retry-after", "1")
-            .header("x-ratelimit-reset", reset.to_string())
-    })
-    .await;
-    let poster = builder(&server, &Events::default()).build();
-    ready(&poster, &server, 0, 1);
+    for (retry_after, seconds) in [("", 598..=602), ("120", 118..=122)] {
+        let server = MockServer::start(move |_| {
+            Reply::new(429, "{}")
+                .header("retry-after", retry_after)
+                .header("x-ratelimit-reset", reset.to_string())
+        })
+        .await;
+        let poster = builder(&server, &Events::default()).build();
+        ready(&poster, &server, 0, 1);
 
-    assert_eq!(poster.post_stats().await, throttled());
+        assert_eq!(poster.post_stats().await, throttled());
 
-    let until = poster
-        .inner
-        .api
-        .as_ref()
-        .unwrap()
-        .suspended_until()
-        .unwrap();
-    assert!(until >= Instant::now() + Duration::from_secs(598));
+        let api = poster.inner.api.as_ref().unwrap();
+        let wait = api.suspended_until().unwrap() - Instant::now();
+        assert!(seconds.contains(&wait.as_secs()), "{retry_after}: {wait:?}");
+    }
 }
 
 #[tokio::test]
@@ -570,6 +587,19 @@ async fn server_errors_are_retried() {
 
     assert!(poster.post_stats().await.ok);
     assert_eq!(server.posts().len(), 3);
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let server = MockServer::start(|_| Reply::new(302, "").header("location", "/landing")).await;
+    let poster = builder(&server, &Events::default()).build();
+    ready(&poster, &server, 0, 1);
+
+    assert_eq!(poster.post_stats().await, PostResult::failed(Some(302)));
+    assert!(server
+        .requests()
+        .iter()
+        .all(|request| request.path != "/landing"));
 }
 
 #[tokio::test]
@@ -700,6 +730,12 @@ async fn an_empty_command_list_is_only_posted_on_request() {
     assert_eq!(server.posts()[0].body_text(), r#"{"commands":[]}"#);
 }
 
+#[test]
+fn the_stats_interval_has_a_floor() {
+    let builder = Autoposter::builder("t").stats_interval(Duration::ZERO);
+    assert_eq!(builder.config.stats_interval, STATS_MIN_GAP);
+}
+
 #[tokio::test]
 async fn stats_respect_the_minimum_gap_and_skip_unchanged_counts() {
     let server = MockServer::ok().await;
@@ -738,6 +774,31 @@ async fn stats_wait_for_every_local_shard_to_be_ready() {
 
     poster.inner.on_stage(1, ConnectionStage::Connected);
 
+    assert!(poster.post_stats().await.ok);
+}
+
+#[tokio::test]
+async fn a_server_count_that_panics_or_hangs_is_unmeasurable() {
+    let server = MockServer::ok().await;
+    let calls = AtomicUsize::new(0);
+    let mut builder = builder(&server, &Events::default()).server_count(move || {
+        let call = calls.fetch_add(1, Ordering::SeqCst);
+        async move {
+            match call {
+                0 => panic!("redis down"),
+                1 => std::future::pending().await,
+                _ => Some(7),
+            }
+        }
+    });
+    builder.config.measure_timeout = Duration::from_millis(20);
+    let poster = builder.build();
+    ready(&poster, &server, 0, 1);
+
+    for _ in 0..2 {
+        let result = timeout(Duration::from_secs(5), poster.post_stats()).await;
+        assert_eq!(result, Ok(PostResult::skip(Skip::Unmeasurable)));
+    }
     assert!(poster.post_stats().await.ok);
 }
 
@@ -959,6 +1020,21 @@ async fn dropping_the_last_handle_ends_the_background_tasks() {
         );
         sleep(Duration::from_millis(10)).await;
     }
+}
+
+#[tokio::test]
+async fn a_guild_change_that_comes_due_during_a_manual_post_is_not_left_to_the_interval() {
+    let server = MockServer::ok().await;
+    let poster = builder(&server, &Events::default()).build();
+    ready(&poster, &server, 0, 1);
+
+    let manual = poster.inner.stats_busy.lock().await;
+    let due = poster.inner.publish_stats(false).await;
+    drop(manual);
+
+    assert_eq!(due, PostResult::skip(Skip::InFlight));
+    let next = poster.inner.next_stats_run(&due).unwrap();
+    assert!(next <= Instant::now() + STATS_REMEASURE);
 }
 
 #[tokio::test]

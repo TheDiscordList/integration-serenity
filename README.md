@@ -141,7 +141,7 @@ let poster = Autoposter::builder(token)
 
 `stats_min_gap` is a hard floor between two stats POSTs. A join storm, a mass
 reconnect and a manual `post_stats()` all route through it, so the ceiling is
-structurally one request per minute.
+structurally one request per minute. `stats_interval` has the same minimum.
 
 `post_empty_commands` is off because posting an empty array **clears** the
 command list on your listing. Turn it on only if that is what you mean.
@@ -184,7 +184,8 @@ contained. Without `on_event`, events go to `tracing`: `debug` for posts, `warn`
 for errors and disabled publishers.
 
 An explicit `post_*` also re-arms a publisher that disabled itself, so you can
-retry after fixing a token or a listing id without restarting.
+retry after fixing a listing (`404`, `409`) without restarting. The token is
+read once: with a new one, `stop()` the poster and build another.
 
 The background tasks end on `stop()`, or when the last `Autoposter` clone is
 dropped (serenity holds the one you registered until the client is dropped).
@@ -250,6 +251,10 @@ checked against an empty key, so a missing environment variable fails closed.
 | `server.joined` | `EventData::ServerJoined`, server listings only |
 | `bot.added` | `EventData::BotAdded` |
 | `bot.stats_reported` | `EventData::BotStatsReported` |
+| `post.published` | `EventData::PostPublished` |
+| `bot.incident_opened` | `EventData::BotIncidentOpened`, bots with a status page |
+| `bot.incident_updated` | `EventData::BotIncidentUpdated` |
+| `bot.incident_resolved` | `EventData::BotIncidentResolved` |
 | `webhook.ping` | `EventData::WebhookPing` |
 | anything newer | `EventData::Unknown(serde_json::Value)` |
 
@@ -270,7 +275,8 @@ the heartbeat's internal stats forward.
   as a failure, so an `http → https` or trailing-slash redirect burns all five
   retries and counts toward the disable streak.
 - **Deduplicate on `event.id`.** It equals `X-TDL-Delivery` and is stable
-  across all five retries of one delivery. There is no in-process cache here
+  across all five retries of one delivery. Record it after the work, not
+  before: a handler that fails has to get its retry. There is no in-process cache here
   on purpose: it would be wrong under the multi-process deployments this crate
   serves. A manual "redeliver" from the UI mints a new id deliberately.
 - **Rotating the secret has no grace window.** Deliveries already queued under
@@ -283,8 +289,8 @@ the heartbeat's internal stats forward.
   suspends and reprobes every 30 minutes rather than disabling: the tier is
   derived per request, so a bot can gain it mid-run.
 - **Stats and commands share a rate limit** of 60 requests per minute per bot.
-  A `429` on either suspends both (`Retry-After`, `X-RateLimit-Reset`, plus
-  jitter; 60 s without either, never more than an hour). Heartbeats have a
+  A `429` on either suspends both (`Retry-After`, or `X-RateLimit-Reset` without
+  it, plus jitter; 60 s without either, never more than an hour). Heartbeats have a
   limiter of their own, so they neither start nor honour that suspension: a
   stale number beats a false "down" on your status page.
 - **`404` never means "bad token".** It means the id is unknown or belongs to
