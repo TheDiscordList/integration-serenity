@@ -5,6 +5,8 @@ All notable changes to this crate are documented here. It follows
 
 ## Unreleased
 
+## 0.2.2
+
 - A `post_heartbeat` that gets past a `403` puts the heartbeat back on schedule.
   It used to stay quiet for up to 30 minutes, which the status page showed as an
   outage.
