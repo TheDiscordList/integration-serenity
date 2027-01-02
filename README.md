@@ -5,8 +5,8 @@ Publish your [serenity](https://github.com/serenity-rs/serenity) or
 heartbeats and application commands to [TheDiscordList](https://thediscordlist.com)
 automatically, and verify its inbound webhooks.
 
-Adds nothing to a serenity bot's dependency tree: it reuses serenity's
-`reqwest`, TLS stack and tokio runtime. The optional `webhooks` feature adds
+It reuses serenity's tokio runtime and brings its own `reqwest` 0.13, as
+serenity is still on 0.12. The optional `webhooks` feature adds
 `hmac`, `sha2` and `subtle`.
 
 ```sh
@@ -316,7 +316,7 @@ the heartbeat's internal stats forward.
 
 ## Requirements
 
-- Rust 1.74 or newer (CI builds and tests on 1.74 and stable)
+- Rust 1.85 or newer (CI builds and tests on 1.85 and stable)
 - serenity 0.12 (tested with 0.12.5), and therefore poise 0.6 or 0.7
 - serenity's tokio runtime
 

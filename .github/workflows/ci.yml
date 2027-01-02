@@ -15,11 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rust: [stable, '1.74']
+        rust: [stable, '1.85']
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
-      - name: Resolve dependency versions that support Rust 1.74
+      - name: Resolve dependency versions that support Rust 1.85
         if: matrix.rust != 'stable'
         run: cargo +stable generate-lockfile
         env:
