@@ -5,6 +5,9 @@ All notable changes to this crate are documented here. It follows
 
 ## Unreleased
 
+- The minimum Rust version is 1.85, up from 1.74, which `hmac` 0.13 and `sha2`
+  0.11 need.
+
 ## 0.2.2
 
 - A `post_heartbeat` that gets past a `403` puts the heartbeat back on schedule.

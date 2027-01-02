@@ -316,7 +316,7 @@ the heartbeat's internal stats forward.
 
 ## Requirements
 
-- Rust 1.74 or newer (CI builds and tests on 1.74 and stable)
+- Rust 1.85 or newer (CI builds and tests on 1.85 and stable)
 - serenity 0.12 (tested with 0.12.5), and therefore poise 0.6 or 0.7
 - serenity's tokio runtime
 
