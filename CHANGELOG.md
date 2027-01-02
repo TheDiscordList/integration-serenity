@@ -7,6 +7,8 @@ All notable changes to this crate are documented here. It follows
 
 - The minimum Rust version is 1.85, up from 1.74, which `hmac` 0.13 and `sha2`
   0.11 need.
+- The HTTP client is `reqwest` 0.13. serenity still uses 0.12, so a bot builds
+  both until serenity moves.
 
 ## 0.2.2
 

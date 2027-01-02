@@ -5,8 +5,8 @@ Publish your [serenity](https://github.com/serenity-rs/serenity) or
 heartbeats and application commands to [TheDiscordList](https://thediscordlist.com)
 automatically, and verify its inbound webhooks.
 
-Adds nothing to a serenity bot's dependency tree: it reuses serenity's
-`reqwest`, TLS stack and tokio runtime. The optional `webhooks` feature adds
+It reuses serenity's tokio runtime and brings its own `reqwest` 0.13, as
+serenity is still on 0.12. The optional `webhooks` feature adds
 `hmac`, `sha2` and `subtle`.
 
 ```sh
